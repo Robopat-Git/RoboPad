@@ -54,6 +54,7 @@
       '</div>' +
       '<div class="dash-hero-actions">' +
         '<button class="btn primary lg" data-portal-act="jump-question" data-qid="' + firstRecId + '">🚀 Start Next Recommended (Q' + firstRecId + ')</button>' +
+        '<button class="btn ghost-light" data-portal-act="nav" data-view="upload-paper">📤 Upload Offline Paper</button>' +
         '<button class="btn ghost-light" data-portal-act="nav" data-view="study-board">📋 View Cheat Sheets</button>' +
       '</div>' +
     '</section>';
@@ -122,6 +123,7 @@
           '<div class="topic-meta">' +
             '<span>Mastered: ' + (tm.masteredQuestionIds || []).length + '/' + topicQs.length + ' • Brain Checks: ' + (tm.brainCheckQuestionIds || []).length + '/' + topicQs.length + '</span>' +
             (tm.baselineNote ? '<span class="topic-note">' + esc(tm.baselineNote) + '</span>' : '') +
+            (tm.paperNote ? '<span class="topic-note">📄 ' + esc(tm.paperNote) + '</span>' : '') +
           '</div>' +
         '</div>';
       }).join("") + '</div>' +
@@ -145,7 +147,12 @@
         return '<div class="history-card assessment">' +
           '<div class="hc-top"><b>' + esc(a.title) + '</b><span class="score-pill">' + a.score + ' / ' + a.maxScore + ' (' + a.scorePct + '%)</span></div>' +
           '<div class="hc-meta">Completed: ' + esc(a.date) + ' • ' + Object.keys(a.sectionBreakdown || {}).map(function (k) { return esc(k + ': ' + a.sectionBreakdown[k]); }).join(' • ') + '</div>' +
-          '<button class="btn small" style="margin-top:8px" data-portal-act="nav" data-view="study-board">Open Full WA1 Diagnostic →</button>' +
+          (a.type === "offline-paper"
+            ? '<button class="btn small" style="margin-top:8px" data-portal-act="nav" data-view="upload-paper">View Upload &amp; Purge Log →</button>'
+            : '<button class="btn small" style="margin-top:8px" data-portal-act="nav" data-view="study-board">Open Full WA1 Diagnostic →</button>') +
+          (a.type === "offline-paper" && a.isDemoSample ? '<div class="hc-meta"><i>Demo sample result — not a real marking of the uploaded pages.</i></div>' : '') +
+          (a.type === "offline-paper" && (a.mistakePatterns || []).length ? '<div class="hc-meta">Mistake patterns: ' + esc(a.mistakePatterns.join(' • ')) + '</div>' : '') +
+          (a.type === "offline-paper" ? '<div class="hc-meta">🗑️ Raw images deleted</div>' : '') +
         '</div>';
       }).join("");
     }
@@ -166,6 +173,25 @@
     html += '</div>';
 
     html += '</div></section>';
+
+    // Follow-up practice questions generated from marked offline papers (this student only)
+    const followUps = Object.values(student.followUpQuestions || {}).sort(function (a, b) {
+      return String(b.addedAt).localeCompare(String(a.addedAt));
+    });
+    if (followUps.length) {
+      const topicLabel = {};
+      topics.forEach(function (t) { topicLabel[t.id] = t.label; });
+      html += '<section class="panel">' +
+        '<div class="panel-head"><div><h2>📝 Follow-up Practice from Marked Papers</h2><p class="panel-sub">New questions chosen for ' + esc(student.name) + ' from the weaknesses found in uploaded offline papers.</p></div></div>' +
+        '<div class="rec-list">' + followUps.map(function (q) {
+          return '<div class="rec-card"><div class="rec-rank">✏️</div><div class="rec-body">' +
+            '<div class="rec-tags">' + (q.topicId && topicLabel[q.topicId] ? '<span class="tag skill">' + esc(topicLabel[q.topicId]) + '</span>' : '') + '</div>' +
+            '<div class="rec-title">' + esc(q.title || "Follow-up question") + '</div>' +
+            '<div class="rec-reason">' + esc(q.prompt) + '</div>' +
+            '<details class="up-follow-answer"><summary>Show answer &amp; method</summary><div><b>Answer:</b> ' + esc(q.answer || "—") + '</div>' + (q.method ? '<div>' + esc(q.method) + '</div>' : '') + '</details>' +
+          '</div></div>';
+        }).join("") + '</div></section>';
+    }
 
     container.innerHTML = html;
   }

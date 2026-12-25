@@ -9,6 +9,7 @@
  *   students/{studentId}/topicMastery/{topicId}
  *   students/{studentId}/attempts/{attemptId}
  *   students/{studentId}/assessments/{assessmentId}
+ *   students/{studentId}/submissions/{submissionId}   (offline-paper metadata only — never image data)
  */
 (function (root) {
   "use strict";
@@ -37,8 +38,29 @@
     return emptyDb();
   }
 
+  /* Zero-retention guard: raw paper images (data URLs, blob URLs, base64 payloads)
+   * must never be written to localStorage or synced anywhere. */
+  const IMAGE_KEY_RE = /^(image|images|imageData|imageBase64|base64|dataUrl|dataURL|blob|blobUrl|objectUrl|objectURL|thumbnail|thumbnails|fileData|pages)$/i;
+  function looksLikeImageData(v) {
+    return typeof v === "string" && (/^\s*data:(image|application\/pdf)/i.test(v) || /^blob:/i.test(v));
+  }
+  function stripImageData(value) {
+    if (Array.isArray(value)) {
+      return value.filter(function (v) { return !looksLikeImageData(v); }).map(stripImageData);
+    }
+    if (value && typeof value === "object") {
+      const out = {};
+      Object.keys(value).forEach(function (k) {
+        if (IMAGE_KEY_RE.test(k) || looksLikeImageData(value[k])) return;
+        out[k] = stripImageData(value[k]);
+      });
+      return out;
+    }
+    return value;
+  }
+
   function writeLocalDb(db) {
-    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    try { localStorage.setItem(DB_KEY, JSON.stringify(stripImageData(db))); } catch (e) {}
   }
 
   function defaultTopicMastery(isZofie) {
@@ -142,11 +164,24 @@
       const mCount = (tm.masteredQuestionIds || []).length;
       const bCount = (tm.brainCheckQuestionIds || []).length;
       const score = Math.round(((mCount / count) * 70) + ((bCount / count) * 30));
-      tm.masteryScore = Math.min(100, score);
       tm.brainChecksPassed = bCount;
+      // Offline-paper evidence (paperMasteryScore) is blended in so later practice
+      // attempts never wipe out what a marked school paper revealed.
+      const practised = (tm.attempts || 0) > 0 || mCount > 0 || bCount > 0;
+      if (typeof tm.paperMasteryScore === "number") {
+        tm.masteryScore = practised
+          ? Math.round((Math.min(100, score) + tm.paperMasteryScore) / 2)
+          : tm.paperMasteryScore;
+      } else {
+        tm.masteryScore = Math.min(100, score);
+      }
+      tm.masteryScore = Math.max(0, Math.min(100, tm.masteryScore));
       if (tm.masteryScore >= 80) tm.status = "strength";
       else if (tm.masteryScore >= 40) tm.status = "developing";
       else tm.status = "focus";
+      if (!practised && typeof tm.paperMasteryScore === "number" && tm.paperStatus) {
+        tm.status = tm.paperStatus;
+      }
       student.topicMastery[t.id] = tm;
       totalMastered += mCount;
       totalBrain += bCount;
@@ -488,6 +523,321 @@
     });
   }
 
+
+  /* ======================================================================
+   * Offline Test Paper Upload — metadata only, zero retention of images
+   * ====================================================================== */
+  const SUBMISSION_STATUSES = ["uploaded", "analysing", "results-saved", "purged", "failed"];
+  const SUBJECTS = ["Maths", "English", "Science", "Chinese"];
+  const LEVELS = ["Primary 5", "Primary 6"];
+  const MASTERY_STATUSES = ["strength", "developing", "focus"];
+
+  function cleanText(v, max) {
+    return String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max || 200);
+  }
+  function cleanList(v, max) {
+    if (!Array.isArray(v)) return [];
+    return v.map(function (x) { return cleanText(typeof x === "string" ? x : (x && x.text) || "", 400); })
+      .filter(Boolean).slice(0, max || 12);
+  }
+  function isIsoDate(v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v); }
+
+  function sanitiseSubmission(submission) {
+    submission = submission || {};
+    const status = SUBMISSION_STATUSES.indexOf(submission.status) !== -1 ? submission.status : "uploaded";
+    const imagesDeleted = Boolean(submission.imagesDeleted);
+    return {
+      submissionId: cleanText(submission.submissionId, 80) || uid("sub"),
+      paperTitle: cleanText(submission.paperTitle, 120) || "Untitled paper",
+      subject: SUBJECTS.indexOf(submission.subject) !== -1 ? submission.subject : "Maths",
+      level: LEVELS.indexOf(submission.level) !== -1 ? submission.level : (cleanText(submission.level, 20) || "Primary 5"),
+      completedDate: isIsoDate(submission.completedDate) ? submission.completedDate : nowIso().slice(0, 10),
+      pageCount: Math.max(0, Math.round(Number(submission.pageCount) || 0)),
+      answerKeyIncluded: Boolean(submission.answerKeyIncluded),
+      status: status,
+      imagesDeleted: imagesDeleted,
+      imagesDeletedAt: imagesDeleted ? (submission.imagesDeletedAt || nowIso()) : null,
+      assessmentId: submission.assessmentId ? cleanText(submission.assessmentId, 80) : null,
+      score: submission.score == null || submission.score === "" ? null : Number(submission.score),
+      maxScore: submission.maxScore == null || submission.maxScore === "" ? null : Number(submission.maxScore),
+      mode: submission.mode === "live" ? "live" : (submission.mode === "import" ? "import" : "demo"),
+      createdAt: submission.createdAt || nowIso(),
+      updatedAt: nowIso()
+    };
+  }
+
+  async function syncSubmissionToFirestore(studentId, rec) {
+    if (!fsDb || !fsMod) return;
+    try {
+      await fsMod.setDoc(fsMod.doc(fsDb, "students", studentId, "submissions", rec.submissionId), rec, { merge: true });
+    } catch (e) {}
+  }
+
+  async function recordPaperSubmission(studentId, submission) {
+    const db = readLocalDb();
+    const student = db.students[studentId];
+    if (!student) return null;
+    student.submissions = student.submissions || {};
+    const rec = sanitiseSubmission(submission);
+    const prev = student.submissions[rec.submissionId];
+    if (prev) rec.createdAt = prev.createdAt || rec.createdAt;
+    student.submissions[rec.submissionId] = rec;
+    writeLocalDb(db);
+    await syncSubmissionToFirestore(studentId, rec);
+    return rec;
+  }
+
+  async function getSubmissions(studentId) {
+    const db = readLocalDb();
+    const student = db.students[studentId];
+    if (!student) return [];
+    return Object.values(student.submissions || {}).sort(function (a, b) {
+      return String(b.createdAt).localeCompare(String(a.createdAt));
+    });
+  }
+
+  /**
+   * Validates a structured marked-assessment payload (from the demo marker,
+   * the Tutor webhook, a Vision-AI endpoint, or a pasted JSON import).
+   * Returns { ok, errors[], value } — never throws.
+   */
+  function validateMarkedAssessment(payload) {
+    const errors = [];
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return { ok: false, errors: ["The marked result must be a JSON object."], value: null };
+    }
+    const a = (payload.assessment && typeof payload.assessment === "object") ? payload.assessment : payload;
+    const title = cleanText(a.paperTitle || a.title, 120);
+    if (!title) errors.push("Missing \"paperTitle\" (e.g. \"2025 Nanyang P5 WA2 Maths\").");
+    const score = Number(a.score);
+    const maxScore = Number(a.maxScore);
+    if (a.score == null || a.score === "" || !isFinite(score) || score < 0) errors.push("\"score\" must be a number of 0 or more.");
+    if (a.maxScore == null || a.maxScore === "" || !isFinite(maxScore) || maxScore <= 0) errors.push("\"maxScore\" must be a number greater than 0.");
+    if (isFinite(score) && isFinite(maxScore) && maxScore > 0 && score > maxScore) errors.push("\"score\" (" + score + ") cannot be greater than \"maxScore\" (" + maxScore + ").");
+    if (a.completedDate != null && a.completedDate !== "" && !isIsoDate(a.completedDate) && !isIsoDate(a.date)) {
+      errors.push("\"completedDate\" must use the YYYY-MM-DD format.");
+    }
+    if (a.subject && SUBJECTS.indexOf(a.subject) === -1) errors.push("\"subject\" must be one of: " + SUBJECTS.join(", ") + ".");
+
+    const topicIds = (root.ZofTutor.TOPICS || []).map(function (t) { return t.id; });
+    let tmIn = payload.topicMastery != null ? payload.topicMastery : a.topicMastery;
+    const topicUpdates = [];
+    if (tmIn != null) {
+      if (Array.isArray(tmIn)) {
+        tmIn = tmIn;
+      } else if (typeof tmIn === "object") {
+        tmIn = Object.keys(tmIn).map(function (k) {
+          const v = tmIn[k];
+          return (v && typeof v === "object") ? Object.assign({ topicId: k }, v) : { topicId: k, masteryScore: v };
+        });
+      } else {
+        errors.push("\"topicMastery\" must be an array or an object keyed by topicId.");
+        tmIn = [];
+      }
+      (tmIn || []).forEach(function (t, i) {
+        if (!t || typeof t !== "object") { errors.push("topicMastery[" + i + "] must be an object."); return; }
+        const id = cleanText(t.topicId, 60);
+        if (topicIds.indexOf(id) === -1) {
+          errors.push("topicMastery[" + i + "]: unknown topicId \"" + id + "\". Use one of: " + topicIds.join(", ") + ".");
+          return;
+        }
+        const ms = Number(t.masteryScore);
+        if (t.masteryScore == null || !isFinite(ms) || ms < 0 || ms > 100) {
+          errors.push("topicMastery[" + i + "] (" + id + "): \"masteryScore\" must be a number from 0 to 100.");
+          return;
+        }
+        if (t.status && MASTERY_STATUSES.indexOf(t.status) === -1) {
+          errors.push("topicMastery[" + i + "] (" + id + "): \"status\" must be strength, developing or focus.");
+          return;
+        }
+        topicUpdates.push({
+          topicId: id,
+          masteryScore: Math.round(ms),
+          status: t.status || (ms >= 80 ? "strength" : ms >= 40 ? "developing" : "focus"),
+          note: cleanText(t.note, 300)
+        });
+      });
+    }
+
+    const fqIn = payload.followUpQuestions != null ? payload.followUpQuestions : a.followUpQuestions;
+    const followUps = [];
+    if (fqIn != null) {
+      if (!Array.isArray(fqIn)) {
+        errors.push("\"followUpQuestions\" must be an array.");
+      } else {
+        fqIn.slice(0, 20).forEach(function (q, i) {
+          if (!q || typeof q !== "object" || !cleanText(q.prompt, 1000)) {
+            errors.push("followUpQuestions[" + i + "] must be an object with a \"prompt\".");
+            return;
+          }
+          const tid = cleanText(q.topicId, 60);
+          if (tid && topicIds.indexOf(tid) === -1) {
+            errors.push("followUpQuestions[" + i + "]: unknown topicId \"" + tid + "\".");
+            return;
+          }
+          followUps.push({
+            questionId: cleanText(q.questionId, 60) || uid("fq"),
+            topicId: tid || null,
+            title: cleanText(q.title, 120),
+            prompt: cleanText(q.prompt, 1000),
+            answer: cleanText(q.answer, 200),
+            method: cleanText(q.method, 600),
+            source: cleanText(q.source, 120)
+          });
+        });
+      }
+    }
+
+    if (errors.length) return { ok: false, errors: errors, value: null };
+
+    const breakdown = {};
+    const sb = a.sectionBreakdown;
+    if (sb && typeof sb === "object" && !Array.isArray(sb)) {
+      Object.keys(sb).slice(0, 12).forEach(function (k) { breakdown[cleanText(k, 60)] = cleanText(sb[k], 80); });
+    }
+    const date = isIsoDate(a.completedDate) ? a.completedDate : (isIsoDate(a.date) ? a.date : nowIso().slice(0, 10));
+    return {
+      ok: true,
+      errors: [],
+      value: {
+        assessmentId: cleanText(a.assessmentId, 80) || null,
+        submissionId: cleanText(payload.submissionId || a.submissionId, 80) || null,
+        paperTitle: title,
+        subject: a.subject && SUBJECTS.indexOf(a.subject) !== -1 ? a.subject : "Maths",
+        level: cleanText(a.level, 20) || "Primary 5",
+        date: date,
+        score: score,
+        maxScore: maxScore,
+        scorePct: Math.round((score / maxScore) * 100),
+        sectionBreakdown: breakdown,
+        strengths: cleanList(a.strengths, 10),
+        focusAreas: cleanList(a.focusAreas, 10),
+        mistakePatterns: cleanList(a.mistakePatterns, 10),
+        markedBy: cleanText(a.markedBy, 80),
+        isDemoSample: Boolean(a.isDemoSample),
+        pageCount: Math.max(0, Math.round(Number(a.pageCount != null ? a.pageCount : payload.pageCount) || 0)),
+        answerKeyIncluded: Boolean(a.answerKeyIncluded || payload.answerKeyIncluded),
+        mode: payload.mode,
+        topicUpdates: topicUpdates,
+        followUps: followUps
+      }
+    };
+  }
+
+  /**
+   * Merges a marked offline paper into ONE student's profile:
+   *  - adds the structured assessment
+   *  - updates topicMastery (paperMasteryScore / status / note) per topic
+   *  - logs / updates the submission audit entry with imagesDeleted: true
+   *  - registers follow-up practice questions for that student only
+   * Raw images are never part of the payload and are stripped defensively.
+   */
+  async function applyMarkedAssessment(studentId, assessmentPayload) {
+    const check = validateMarkedAssessment(stripImageData(assessmentPayload));
+    if (!check.ok) return { ok: false, errors: check.errors };
+    const v = check.value;
+    const db = readLocalDb();
+    const student = db.students[studentId];
+    if (!student) return { ok: false, errors: ["Student profile not found."] };
+
+    student.assessments = student.assessments || {};
+    student.submissions = student.submissions || {};
+    student.followUpQuestions = student.followUpQuestions || {};
+
+    const assessmentId = v.assessmentId || uid("assess");
+    const assessment = {
+      assessmentId: assessmentId,
+      title: v.paperTitle,
+      date: v.date,
+      type: "offline-paper",
+      subject: v.subject,
+      level: v.level,
+      score: v.score,
+      maxScore: v.maxScore,
+      scorePct: v.scorePct,
+      sectionBreakdown: v.sectionBreakdown,
+      strengths: v.strengths,
+      focusAreas: v.focusAreas,
+      mistakePatterns: v.mistakePatterns,
+      markedBy: v.markedBy || "",
+      isDemoSample: v.isDemoSample,
+      imagesDeleted: true,
+      createdAt: nowIso()
+    };
+    student.assessments[assessmentId] = assessment;
+
+    const changedTopics = [];
+    v.topicUpdates.forEach(function (u) {
+      const tm = student.topicMastery[u.topicId] || defaultTopicMastery(false)[u.topicId];
+      if (!tm) return;
+      tm.paperMasteryScore = u.masteryScore;
+      tm.paperStatus = u.status;
+      tm.paperAssessedAt = nowIso();
+      if (u.note) tm.paperNote = u.note;
+      student.topicMastery[u.topicId] = tm;
+      changedTopics.push(u.topicId);
+    });
+
+    v.followUps.forEach(function (q) {
+      student.followUpQuestions[q.questionId] = Object.assign({}, q, {
+        assessmentId: assessmentId,
+        addedAt: nowIso()
+      });
+    });
+
+    // Audit entry: reuse the uploaded submission if given, otherwise log an import entry.
+    const purgedAt = nowIso();
+    let sub = v.submissionId && student.submissions[v.submissionId] ? student.submissions[v.submissionId] : null;
+    if (sub) {
+      sub = Object.assign({}, sub, {
+        status: "purged",
+        imagesDeleted: true,
+        imagesDeletedAt: purgedAt,
+        assessmentId: assessmentId,
+        score: v.score,
+        maxScore: v.maxScore,
+        updatedAt: purgedAt
+      });
+    } else {
+      sub = sanitiseSubmission({
+        submissionId: v.submissionId || undefined,
+        paperTitle: v.paperTitle,
+        subject: v.subject,
+        level: v.level,
+        completedDate: v.date,
+        pageCount: v.pageCount,
+        answerKeyIncluded: v.answerKeyIncluded,
+        status: "purged",
+        imagesDeleted: true,
+        imagesDeletedAt: purgedAt,
+        assessmentId: assessmentId,
+        score: v.score,
+        maxScore: v.maxScore,
+        mode: v.mode === "live" ? "live" : (v.mode === "demo" ? "demo" : "import")
+      });
+    }
+    student.submissions[sub.submissionId] = sub;
+
+    recalcStudentStats(student);
+    writeLocalDb(db);
+
+    if (fsDb && fsMod) {
+      try {
+        const writes = [
+          syncStudentToFirestore(student),
+          fsMod.setDoc(fsMod.doc(fsDb, "students", studentId, "assessments", assessmentId), assessment),
+          fsMod.setDoc(fsMod.doc(fsDb, "students", studentId, "submissions", sub.submissionId), sub, { merge: true })
+        ];
+        changedTopics.forEach(function (tid) {
+          writes.push(fsMod.setDoc(fsMod.doc(fsDb, "students", studentId, "topicMastery", tid), student.topicMastery[tid], { merge: true }));
+        });
+        await Promise.all(writes);
+      } catch (e) {}
+    }
+
+    return { ok: true, errors: [], assessment: assessment, submission: sub, student: student, followUpCount: v.followUps.length };
+  }
+
   root.ZofTutor.Store = {
     attachFirestore: attachFirestore,
     ensureDemoSeed: ensureDemoSeed,
@@ -499,6 +849,10 @@
     recordBrainCheck: recordBrainCheck,
     saveTrainerState: saveTrainerState,
     resetStudentProgress: resetStudentProgress,
-    getAdaptiveRecommendations: getAdaptiveRecommendations
+    getAdaptiveRecommendations: getAdaptiveRecommendations,
+    recordPaperSubmission: recordPaperSubmission,
+    applyMarkedAssessment: applyMarkedAssessment,
+    getSubmissions: getSubmissions,
+    validateMarkedAssessment: validateMarkedAssessment
   };
 })(window);

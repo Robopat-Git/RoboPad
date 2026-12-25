@@ -3,7 +3,7 @@
   "use strict";
   root.ZofTutor = root.ZofTutor || {};
 
-  let currentView = "dashboard"; // "dashboard" | "trainer" | "study-board"
+  let currentView = "dashboard"; // "dashboard" | "trainer" | "study-board" | "upload-paper" | "account"
   let currentAuth = null;
   let currentStudent = null;
   let studentsList = [];
@@ -119,7 +119,46 @@
       Z.Trainer.render(mount, currentStudent);
     } else if (currentView === "study-board") {
       Z.StudyBoard.render(mount, currentStudent);
+    } else if (currentView === "upload-paper" && Z.UploadPaper) {
+      await Z.UploadPaper.render(mount, currentStudent);
+    } else if (currentView === "account") {
+      renderAccount(mount, currentStudent, currentAuth);
     }
+  }
+
+  /* ---------- Account & Setup View ---------- */
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c];
+    });
+  }
+
+  function renderAccount(container, student, authState) {
+    const Z = root.ZofTutor;
+    const cloud = authState && authState.mode === "firebase";
+    const live = Z.UploadPaper && Z.UploadPaper.isLiveMode();
+    const cfg = Z.FIREBASE_CONFIG || {};
+    let html = '<section class="panel">' +
+      '<div class="panel-head"><div><h2>⚙️ Account &amp; Setup</h2><p class="panel-sub">Sign-in, cloud sync and offline-paper marking settings for this portal.</p></div></div>' +
+      '<div class="acct-grid">' +
+        '<div class="acct-card"><b>👤 Active Student</b><span>' + escHtml((student.avatar || "📘") + " " + student.name + " • " + student.level) + '</span><small>Profile ID: <code>' + escHtml(student.studentId) + '</code></small></div>' +
+        '<div class="acct-card"><b>🔐 Sign-in &amp; Sync</b><span>' + (cloud ? "Cloud Sync Active (Google SSO)" : "Local Demo Mode — Google SSO not yet configured") + '</span><small>' + studentsList.length + ' student profile' + (studentsList.length === 1 ? '' : 's') + ' on this account</small></div>' +
+        '<div class="acct-card"><b>📤 Offline Paper Marking</b><span>' + (live ? "Live Mode — private temporary upload + marking webhook" : "Demo Mode — pipeline simulated locally") + '</span><small>Webhook: ' + (String(cfg.webhookUrl || "").trim() ? "configured" : "not set (<code>webhookUrl</code> in <code>js/firebase-config.js</code>)") + '</small></div>' +
+        '<div class="acct-card"><b>🗑️ Image Privacy</b><span>Zero retention of raw test images</span><small>Pages stay in browser memory only and are deleted as soon as analysis finishes.</small></div>' +
+      '</div>' +
+      '<div class="up-actions">' +
+        (cloud ? '<button class="btn" data-portal-act="sign-out">Sign out</button>' : '<button class="btn primary" data-portal-act="google-sso">Sign in with Google</button>') +
+        '<button class="btn" data-portal-act="nav" data-view="upload-paper">📤 Upload a Paper</button>' +
+      '</div>' +
+    '</section>';
+
+    html += '<section class="panel"><div class="panel-head"><div><h2>🛠️ Setup Checklist</h2><p class="panel-sub">Follow the README for full instructions.</p></div></div>' +
+      '<ol class="setup-steps">' +
+        '<li>Create a Firebase project, enable <b>Authentication → Google</b> and <b>Cloud Firestore</b>, then deploy <code>firestore.rules</code>.</li>' +
+        '<li>Paste your Web App keys into <code>js/firebase-config.js</code> to switch on Google SSO and Cloud Sync.</li>' +
+        '<li>For live paper marking, enable <b>Firebase Storage</b>, deploy <code>storage.rules</code>, apply <code>storage-lifecycle.json</code> (24-hour safety net), deploy <code>functions/mark-paper-webhook.js</code>, and set <code>webhookUrl</code>.</li>' +
+      '</ol></section>';
+    container.innerHTML = html;
   }
 
   /* ---------- Modals (Lightbox, Add Student, Google SSO Setup) ---------- */
@@ -243,6 +282,17 @@
       await refreshAndRender();
     }
   });
+
+  root.ZofTutor.App = {
+    refreshStudent: async function () {
+      if (!currentAuth || !currentAuth.user) return;
+      studentsList = await root.ZofTutor.Store.listStudents(currentAuth.user.uid);
+      const fresh = await root.ZofTutor.Store.getStudent(currentStudent ? currentStudent.studentId : currentAuth.activeStudentId);
+      if (fresh) currentStudent = fresh;
+      renderTopBar();
+    },
+    getView: function () { return currentView; }
+  };
 
   root.ZofTutor.Auth.init();
 })(window);

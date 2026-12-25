@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RoboPad Tutor Portal — Multi-Student Firestore Data Model",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Multi-student schema supporting Zofie (Phase 1), sisters & friends (Phase 2), and thousands of students with a 10,000+ PSLE question bank and adaptive diagnostic engine (Phases 3–4).",
   "collections": {
     "users/{uid}": {
@@ -66,7 +66,11 @@
             "masteryScore": "number (0-100)",
             "status": "strength | developing | focus",
             "baselineNote": "string (optional diagnostic context)",
-            "lastPractisedAt": "ISO-8601 timestamp | null"
+            "lastPractisedAt": "ISO-8601 timestamp | null",
+            "paperMasteryScore": "number (0-100, optional) — evidence from marked offline papers, blended with practice mastery",
+            "paperStatus": "strength | developing | focus (optional)",
+            "paperNote": "string (optional)",
+            "paperAssessedAt": "ISO-8601 timestamp (optional)"
           }
         },
         "attempts/{attemptId}": {
@@ -89,13 +93,57 @@
             "assessmentId": "string",
             "title": "string",
             "date": "YYYY-MM-DD",
-            "type": "school-paper | adaptive-diagnostic",
+            "type": "school-paper | adaptive-diagnostic | offline-paper",
             "score": "number",
             "maxScore": "number",
             "scorePct": "number",
             "sectionBreakdown": "Record<string, string>",
             "strengths": "string[]",
-            "focusAreas": "string[]"
+            "focusAreas": "string[]",
+            "mistakePatterns": "string[] (offline papers)",
+            "imagesDeleted": "boolean (offline papers — always true; raw images are never kept)",
+            "isDemoSample": "boolean (true when produced by the local Demo Mode sample marker)"
+          }
+        },
+        "submissions/{submissionId}": {
+          "description": "Offline test paper submission metadata and zero-retention audit trail. METADATA ONLY: raw page images are never stored in Firestore or localStorage. Pages are staged briefly in private Firebase Storage under temp-uploads/{studentId}/{submissionId}/ and deleted as soon as analysis finishes (24-hour lifecycle safety net).",
+          "fields": {
+            "submissionId": "string",
+            "paperTitle": "string (e.g. 2025 Nanyang P5 WA2 Maths)",
+            "subject": "Maths | English | Science | Chinese",
+            "level": "Primary 5 | Primary 6",
+            "completedDate": "YYYY-MM-DD",
+            "pageCount": "number",
+            "answerKeyIncluded": "boolean",
+            "status": "uploaded | analysing | results-saved | purged | failed",
+            "imagesDeleted": "boolean — true once every raw page image has been deleted",
+            "imagesDeletedAt": "ISO-8601 timestamp | null — when the raw images were deleted",
+            "assessmentId": "string | null — links to assessments/{assessmentId}",
+            "score": "number | null",
+            "maxScore": "number | null",
+            "mode": "demo | live | import",
+            "createdAt": "ISO-8601 timestamp",
+            "updatedAt": "ISO-8601 timestamp"
+          },
+          "zeroRetention": {
+            "policy": "Uploaded paper images are used only for marking and are automatically deleted the moment analysis finishes.",
+            "temporaryStoragePath": "temp-uploads/{studentId}/{submissionId}/{fileName} (private, owner-only writes, no client reads)",
+            "immediatePurge": "functions/mark-paper-webhook.js deletes the prefix in a finally block",
+            "safetyNet": "storage-lifecycle.json deletes objects under temp-uploads/ after 1 day",
+            "browser": "Pages are held only as in-memory object URLs (URL.createObjectURL) and revoked after analysis; never base64 in localStorage"
+          }
+        },
+        "followUpQuestions/{questionId}": {
+          "description": "Follow-up practice questions generated for this student from weaknesses found in marked offline papers.",
+          "fields": {
+            "questionId": "string",
+            "assessmentId": "string",
+            "topicId": "string | null",
+            "title": "string",
+            "prompt": "string",
+            "answer": "string",
+            "method": "string (PSLE-accepted working)",
+            "addedAt": "ISO-8601 timestamp"
           }
         }
       }
@@ -132,6 +180,13 @@
         "topicWeights": "Record<string, number>",
         "recommendedStudyPlanTemplates": "object"
       }
+    }
+  },
+  "temporaryStorage": {
+    "temp-uploads/{studentId}/{submissionId}/{fileName}": {
+      "description": "Ephemeral Firebase Storage location for uploaded paper pages. Never public. Deleted immediately after analysis; auto-deleted after 1 day at most.",
+      "rules": "storage.rules",
+      "lifecycle": "storage-lifecycle.json"
     }
   }
 }

@@ -53,6 +53,20 @@ service cloud.firestore {
       match /assessments/{assessmentId} {
         allow read, write: if canAccessStudent(studentId);
       }
+
+      // Offline paper submission metadata + zero-retention audit trail.
+      // Metadata only: image binaries / base64 must never be stored here.
+      match /submissions/{submissionId} {
+        allow read: if canAccessStudent(studentId);
+        allow create, update: if canAccessStudent(studentId)
+          && !request.resource.data.keys().hasAny(['image', 'images', 'imageData', 'base64', 'dataUrl', 'pages']);
+        allow delete: if canAccessStudent(studentId);
+      }
+
+      // Follow-up practice questions generated from marked offline papers
+      match /followUpQuestions/{questionId} {
+        allow read, write: if canAccessStudent(studentId);
+      }
     }
 
     // Shared PSLE Question Bank (Phase 3: 10,000+ questions) — read-only for signed-in learners

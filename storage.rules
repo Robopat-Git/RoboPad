@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// RoboPad Tutor Portal — Firebase Storage security rules
+// Temporary offline-paper uploads only. Raw test images are private, short-lived,
+// and deleted as soon as marking & analysis finishes (see functions/mark-paper-webhook.js
+// and the 24-hour safety net in storage-lifecycle.json).
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // The signed-in user must own the student profile, or be a linked guardian.
+    function canAccessStudent(studentId) {
+      let student = firestore.get(/databases/(default)/documents/students/$(studentId)).data;
+      return isSignedIn() && (
+        student.ownerUid == request.auth.uid ||
+        (student.guardianUids != null && request.auth.uid in student.guardianUids)
+      );
+    }
+
+    function isAllowedUpload() {
+      return request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/pdf');
+    }
+
+    match /temp-uploads/{studentId}/{submissionId}/{fileName} {
+      // No client reads at all — not even the owner. Only the trusted marking
+      // function (Admin SDK, which bypasses these rules) reads the pages, via
+      // short-lived signed URLs.
+      allow read: if false;
+
+      // Only the student's owner/guardian may stage pages, max 10 MB, images/PDFs only.
+      allow create, update: if canAccessStudent(studentId) && isAllowedUpload();
+
+      // The owner/guardian may cancel and delete their own staged pages.
+      allow delete: if canAccessStudent(studentId);
+    }
+
+    // Deny everything else, including all public reads.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
