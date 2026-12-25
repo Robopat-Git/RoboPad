@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en-SG">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RoboPad Tutor Portal — Zofie's PSLE Maths Hub</title>
+  <link rel="stylesheet" href="css/portal.css">
+</head>
+<body>
+  <canvas id="confetti" aria-hidden="true"></canvas>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Top Navigation Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" data-portal-act="nav" data-view="dashboard" role="button" tabindex="0">
+        <span class="brand-logo">🎓</span>
+        <div>
+          <div class="brand-title">RoboPad Tutor Portal</div>
+          <div class="brand-sub">Singapore P5/P6 PSLE Maths</div>
+        </div>
+      </div>
+
+      <nav class="nav-links" aria-label="Portal sections">
+        <button class="nav-btn active" data-portal-act="nav" data-view="dashboard">🏠 Dashboard</button>
+        <button class="nav-btn" data-portal-act="nav" data-view="trainer">🎯 Practice Trainer</button>
+        <button class="nav-btn" data-portal-act="nav" data-view="study-board">📋 Study Board &amp; Cheat Sheets</button>
+      </nav>
+
+      <div class="profile-controls">
+        <label class="sr-only" for="studentSwitcher">Active student profile</label>
+        <select id="studentSwitcher" class="student-select" title="Switch student profile"></select>
+        <button class="btn small" data-portal-act="open-add-student" title="Add another student profile (sister or friend)">+ Student</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Demo Mode / Cloud Sync Status Banner -->
+  <div class="wrap top-wrap">
+    <div id="modeBanner" class="mode-banner demo"></div>
+  </div>
+
+  <!-- Main View Mount -->
+  <main id="portalMount" class="wrap main-wrap"></main>
+
+  <footer class="wrap footer">
+    RoboPad Tutor Portal • Singapore Primary 5/6 PSLE Maths • Multi-Student Architecture (GitHub Pages + Firebase Auth &amp; Firestore Ready)
+  </footer>
+
+  <!-- Lightbox Modal for Cheat-Sheet Infographics -->
+  <div id="lightboxModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lbTitle">
+    <div class="modal-card lightbox-card">
+      <div class="modal-head">
+        <h3 id="lbTitle">Cheat Sheet</h3>
+        <button class="btn small" data-portal-act="close-modal" aria-label="Close">✕ Close</button>
+      </div>
+      <div class="lb-img-wrap">
+        <img id="lbImg" src="" alt="">
+      </div>
+      <div id="lbTakeaway" class="lb-takeaway"></div>
+    </div>
+  </div>
+
+  <!-- Add Student Profile Modal -->
+  <div id="addStudentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="addStudentTitle">
+    <div class="modal-card small-modal">
+      <div class="modal-head">
+        <h3 id="addStudentTitle">➕ Add New Student Profile</h3>
+        <button class="btn small" data-portal-act="close-modal" aria-label="Close">✕</button>
+      </div>
+      <p class="modal-intro">Every student gets their own isolated progress history, topic mastery scores, and adaptive practice queue.</p>
+      <form id="addStudentForm" class="modal-form">
+        <label>Student Name
+          <input id="newStudentName" type="text" required placeholder="e.g. Chloe" maxlength="40">
+        </label>
+        <label>Level
+          <select id="newStudentLevel">
+            <option value="Primary 4">Primary 4</option>
+            <option value="Primary 5" selected>Primary 5</option>
+            <option value="Primary 6">Primary 6</option>
+          </select>
+        </label>
+        <label>School (optional)
+          <input id="newStudentSchool" type="text" placeholder="e.g. Henry Park Primary School" maxlength="60">
+        </label>
+        <label>Avatar
+          <select id="newStudentAvatar">
+            <option value="🎒">🎒 Explorer</option>
+            <option value="🌟">🌟 Star</option>
+            <option value="🦊">🦊 Clever Fox</option>
+            <option value="🐼">🐼 Panda</option>
+            <option value="🚀">🚀 Rocket</option>
+            <option value="🦉">🦉 Wise Owl</option>
+          </select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn" data-portal-act="close-modal">Cancel</button>
+          <button type="submit" class="btn primary">Create Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Google SSO Setup Info Modal (shown in Demo Mode) -->
+  <div id="ssoSetupModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ssoTitle">
+    <div class="modal-card small-modal">
+      <div class="modal-head">
+        <h3 id="ssoTitle">🔐 Activate Live Google SSO &amp; Cloud Sync</h3>
+        <button class="btn small" data-portal-act="close-modal" aria-label="Close">✕</button>
+      </div>
+      <p class="modal-intro">The portal is currently running in <b>Local Demo Mode</b> so you can test everything immediately on GitHub Pages with zero backend setup.</p>
+      <ol class="setup-steps">
+        <li>Create a free Firebase project at <b>console.firebase.google.com</b> and enable <b>Authentication → Google</b> plus <b>Cloud Firestore</b>.</li>
+        <li>Add your GitHub Pages host (e.g. <code>robopat-git.github.io</code>) under <b>Authentication → Settings → Authorised domains</b> and deploy <code>firestore.rules</code>.</li>
+        <li>Paste your Web App keys into <code>js/firebase-config.js</code> — Google SSO and live Firestore multi-student sync activate automatically!</li>
+      </ol>
+      <div class="modal-actions">
+        <button type="button" class="btn primary" data-portal-act="close-modal">Got it — continue in Demo Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modular Scripts (zero-build static compatibility) -->
+  <script src="js/firebase-config.js"></script>
+  <script src="js/questions-data.js"></script>
+  <script src="js/svg-diagrams.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/trainer.js"></script>
+  <script src="js/study-board.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

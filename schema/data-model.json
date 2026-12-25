@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RoboPad Tutor Portal — Multi-Student Firestore Data Model",
+  "version": "1.0.0",
+  "description": "Multi-student schema supporting Zofie (Phase 1), sisters & friends (Phase 2), and thousands of students with a 10,000+ PSLE question bank and adaptive diagnostic engine (Phases 3–4).",
+  "collections": {
+    "users/{uid}": {
+      "description": "Firebase Auth account document (student, parent, or guardian). Supports one parent managing multiple student profiles or a student owning their own profile.",
+      "fields": {
+        "uid": "string (Firebase Auth UID)",
+        "role": "student | parent | guardian",
+        "displayName": "string",
+        "email": "string",
+        "photoURL": "string | null",
+        "linkedStudentIds": "string[]",
+        "createdAt": "ISO-8601 timestamp",
+        "lastLoginAt": "ISO-8601 timestamp"
+      }
+    },
+    "students/{studentId}": {
+      "description": "Isolated learner profile. Every student has their own progress, mastery, sessions, and adaptive queue.",
+      "fields": {
+        "studentId": "string",
+        "name": "string (e.g. Zofie)",
+        "level": "string (e.g. Primary 5)",
+        "school": "string (optional, e.g. Henry Park Primary School)",
+        "targetExam": "string (e.g. PSLE 2027)",
+        "avatar": "string (emoji or URL)",
+        "ownerUid": "string (Firebase Auth UID)",
+        "guardianUids": "string[]",
+        "createdAt": "ISO-8601 timestamp",
+        "stats": {
+          "sessionsCompleted": "number",
+          "exercisesMastered": "number",
+          "brainChecksPassed": "number",
+          "totalAttempts": "number",
+          "averageMasteryPct": "number",
+          "lastActiveAt": "ISO-8601 timestamp"
+        }
+      },
+      "subcollections": {
+        "sessions/{sessionId}": {
+          "description": "Individual practice session log for trend tracking and study streaks.",
+          "fields": {
+            "sessionId": "string",
+            "startedAt": "ISO-8601 timestamp",
+            "endedAt": "ISO-8601 timestamp | null",
+            "mode": "practice | diagnostic | revision",
+            "questionsAttempted": "number",
+            "questionsCorrect": "number",
+            "brainChecksPassed": "number",
+            "scorePct": "number (0-100)",
+            "topicsCovered": "string[] (topicIds)"
+          }
+        },
+        "topicMastery/{topicId}": {
+          "description": "Per-topic proficiency record driving Strengths, Weaknesses, and Adaptive Question Selection.",
+          "fields": {
+            "topicId": "string",
+            "label": "string",
+            "attempts": "number",
+            "correct": "number",
+            "masteredQuestionIds": "number[]",
+            "brainCheckQuestionIds": "number[]",
+            "brainChecksPassed": "number",
+            "masteryScore": "number (0-100)",
+            "status": "strength | developing | focus",
+            "baselineNote": "string (optional diagnostic context)",
+            "lastPractisedAt": "ISO-8601 timestamp | null"
+          }
+        },
+        "attempts/{attemptId}": {
+          "description": "Granular event log of every answer submission for future BKT / IRT adaptive calibration.",
+          "fields": {
+            "attemptId": "string",
+            "questionId": "string | number",
+            "topicId": "string",
+            "tier": "number (1=Mastery Check, 2=PSLE Twist)",
+            "isCorrect": "boolean",
+            "trapHit": "boolean",
+            "hintsUsed": "number (0-2)",
+            "brainCheckPassed": "boolean",
+            "timestamp": "ISO-8601 timestamp"
+          }
+        },
+        "assessments/{assessmentId}": {
+          "description": "Past exam papers (e.g. Henry Park P5 WA1 12/30) and future adaptive diagnostic questionnaires.",
+          "fields": {
+            "assessmentId": "string",
+            "title": "string",
+            "date": "YYYY-MM-DD",
+            "type": "school-paper | adaptive-diagnostic",
+            "score": "number",
+            "maxScore": "number",
+            "scorePct": "number",
+            "sectionBreakdown": "Record<string, string>",
+            "strengths": "string[]",
+            "focusAreas": "string[]"
+          }
+        }
+      }
+    },
+    "questionBank/{questionId}": {
+      "description": "Phase 3+ scalable bank designed for 10,000+ PSLE Maths (and Science/English) questions.",
+      "fields": {
+        "questionId": "string",
+        "subject": "maths | science | english",
+        "level": "P4 | P5 | P6 | PSLE",
+        "topicId": "string",
+        "subskill": "string",
+        "difficulty": "number (1-5, IRT b-parameter ready)",
+        "tier": "1 | 2",
+        "heuristic": "bar-model | branching | area-shortcut | optimisation | comparison | pattern",
+        "funStory": "boolean",
+        "prompt": "string",
+        "answer": "string",
+        "accept": "string[]",
+        "traps": "Record<string, string>",
+        "hints": "string[]",
+        "steps": "string[]",
+        "hack": "string",
+        "followUp": "object (Quick Brain Check)",
+        "verifiedBy": "string (e.g. python-verifier-v1)"
+      }
+    },
+    "adaptiveDiagnostics/{diagnosticId}": {
+      "description": "Phase 3+ adaptive onboarding questionnaire blueprint that diagnoses a new student's baseline strengths and weaknesses across MOE syllabus topics.",
+      "fields": {
+        "diagnosticId": "string",
+        "level": "P5 | P6",
+        "routingRules": "object (branching difficulty rules per topic)",
+        "topicWeights": "Record<string, number>",
+        "recommendedStudyPlanTemplates": "object"
+      }
+    }
+  }
+}
